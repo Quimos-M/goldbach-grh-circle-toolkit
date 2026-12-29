@@ -5,8 +5,6 @@
   "summary": "Self-contained pure-Mathlib bounds for modular hyperbola rectangle and divisibility-scaled box counting over squarefree moduli, via elementary Kloosterman fourth moments, Chinese-remainder multiplicativity, and L1/divisor-weighted discrete Fourier bounds on interval indicator waves.",
   "path": "lean/GoldbachCircleToolkit/ModularHyperbolaBoxKit.lean",
   "symbols": [
-    "GoldbachCircleToolkit.ModularHyperbolaBox.FullChar",
-    "GoldbachCircleToolkit.ModularHyperbolaBox.sum_shift",
     "GoldbachCircleToolkit.ModularHyperbolaBox.kloosterman_four_le",
     "GoldbachCircleToolkit.ModularHyperbolaBox.squarefree_modular",
     "GoldbachCircleToolkit.ModularHyperbolaBox.prefix_nonzero",
@@ -19,8 +17,10 @@
   "imports": [
     "Mathlib.Algebra.Group.AddChar",
     "Mathlib.Analysis.Complex.Basic",
+    "Mathlib.Analysis.RCLike.Basic",
+    "Mathlib.Analysis.SpecialFunctions.Complex.CircleAddChar",
     "Mathlib.Data.ZMod.Basic",
-    "Mathlib.GroupTheory.OrderOfElement",
+    "Mathlib.NumberTheory.LegendreSymbol.AddCharacter",
     "Mathlib.Tactic.Linarith",
     "Mathlib.Tactic.Positivity",
     "Mathlib.Tactic.Ring",
@@ -34,7 +34,6 @@
     "Mathlib.NumberTheory.Divisors",
     "Mathlib.Analysis.Real.Sqrt",
     "Mathlib.Data.Nat.Totient",
-    "Mathlib.Analysis.SpecialFunctions.Complex.Log",
     "Mathlib.Order.Interval.Finset.Nat"
   ],
   "references": [

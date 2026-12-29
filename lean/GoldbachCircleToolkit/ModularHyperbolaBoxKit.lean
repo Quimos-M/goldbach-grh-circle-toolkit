@@ -1,7 +1,9 @@
 import Mathlib.Algebra.Group.AddChar
 import Mathlib.Analysis.Complex.Basic
+import Mathlib.Analysis.RCLike.Basic
+import Mathlib.Analysis.SpecialFunctions.Complex.CircleAddChar
 import Mathlib.Data.ZMod.Basic
-import Mathlib.GroupTheory.OrderOfElement
+import Mathlib.NumberTheory.LegendreSymbol.AddCharacter
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Ring
@@ -15,7 +17,6 @@ import Mathlib.Data.Nat.Log
 import Mathlib.NumberTheory.Divisors
 import Mathlib.Analysis.Real.Sqrt
 import Mathlib.Data.Nat.Totient
-import Mathlib.Analysis.SpecialFunctions.Complex.Log
 import Mathlib.Order.Interval.Finset.Nat
 
 /-!
@@ -23,13 +24,25 @@ import Mathlib.Order.Interval.Finset.Nat
 
 SPDX-License-Identifier: Apache-2.0
 
-Self-contained pure-Mathlib formalization of:
-1. Full additive characters on finite commutative rings (`FullChar`, `sum_shift`, `character_unit`).
-2. Elementary fourth-moment bound for Kloosterman sums over finite fields (`kloosterman_four_le`).
-3. Chinese-remainder multiplicativity and squarefree modular Kloosterman bound (`squarefree_modular`).
-4. L1 and divisor-weighted discrete Fourier norm bounds for interval indicator waves (`prefix_nonzero`, `weighted_modes`).
-5. Modular hyperbola rectangle counting with squarefree modulus (`rectangle_count`).
-6. Divisibility-scaled modular hyperbola box counting (`scaled_box_estimate`, `sieve_box`).
+Self-contained pure-Mathlib formalization (using Mathlib's `AddChar.IsPrimitive`,
+`AddChar.sum_mulShift`, `AddChar.norm_apply`, `AddChar.map_neg_eq_conj`, and
+`ZMod.stdAddChar` / `ZMod.isPrimitive_stdAddChar`) of:
+1. Elementary fourth-moment bound for Kloosterman sums over finite fields (`kloosterman_four_le`).
+2. Chinese-remainder multiplicativity and squarefree modular Kloosterman bound (`squarefree_modular`).
+3. L1 and divisor-weighted discrete Fourier norm bounds for interval indicator waves (`prefix_nonzero`, `weighted_modes`).
+4. Modular hyperbola rectangle counting with squarefree modulus (`rectangle_count`).
+5. Divisibility-scaled modular hyperbola box counting (`scaled_box_estimate`, `sieve_box`).
+
+Relation to `GoldbachCircleToolkit.KloostermanDispersionKit` on `main`:
+`KloostermanDispersionKit` proves sharper Kloosterman bounds for `ZMod.stdAddChar`, including
+`kloostermanSum_norm_pow_four_le_prime` (`‖S(m,n;p)‖⁴ ≤ 2p³` for `m, n ≠ 0`),
+`kloostermanSum_norm_pow_four_le_squarefree` (`‖S(m,n;q)‖⁴ ≤ τ(q) q³` for `m, n` coprime to `q`),
+`kloostermanSum_mul_of_coprime` (twisted multiplicativity), and the interval L1 bound
+`q(1 + log q)` via `stdAddChar_Ico_norm_le` and `sum_q_div_two_min_le`.
+By contrast, this module proves `kloosterman_four_le` over any finite field, `prefix_nonzero`
+for any primitive additive character, and `modular_prime` / `squarefree_modular` for arbitrary
+`r, t : ℕ` carrying `gcd(q, r)`; when `m` and `n` are coprime to `q`, the factor `3^ω(q) q³`
+here is weaker than `main`'s `2^ω(q) q³ = τ(q) q³`.
 
 All theorems depend solely on standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 Note: This module uses explicit `ZMod q` additive characters without requiring GRH or analytic continuation.
@@ -39,45 +52,6 @@ namespace GoldbachCircleToolkit.ModularHyperbolaBox
 
 open Finset
 open scoped Classical ComplexConjugate
-
--- Section: CharacterSum
-
-variable {R : Type*} [CommRing R]
-
-def FullChar (ψ : AddChar R ℂ) := ∀ ⦃a : R⦄, a ≠ 0 → ψ.mulShift a ≠ 1
-
-theorem sum_shift [Fintype R] [DecidableEq R] {ψ : AddChar R ℂ} (b : R) (hp : FullChar ψ) :
-    ∑ x : R, ψ (x*b) = if b = 0 then Fintype.card R else 0 := by
-  by_cases h : b = 0
-  · simp [h]
-  rw [ite_eq_right h,Nat.cast_zero]
-  simp_rw [mul_comm _ b]
-  exact (AddChar.sum_eq_zero_iff_ne_zero (ψ:=ψ.mulShift b)).mpr (hp h)
-
-theorem character_unit [Fintype R] (ψ : AddChar R ℂ) (a : R) : ‖ψ a‖ = 1 := by
-  have ht : ‖ψ a‖ ^ Fintype.card R = 1 := by
-    rw [← norm_pow,← ψ.map_nsmul_eq_pow,card_nsmul_eq_zero,ψ.map_zero_eq_one,norm_one]
-  exact (pow_left_inj₀ (norm_nonneg _) zero_le_one (Fintype.card_pos (α:=R)).ne').mp
-    (ht.trans (one_pow _).symm)
-
-theorem char_conj [Fintype R] {ψ : AddChar R ℂ} (a : R) :
-    conj (ψ a) = ψ⁻¹ a := by
-  rw [AddChar.inv_apply',Complex.inv_eq_conj (character_unit ψ a)]
-
-theorem full_iff {q : ℕ} [NeZero q] {ψ : AddChar (ZMod q) ℂ} :
-    FullChar ψ ↔ ∀ x, ψ x = 1 → x = 0 := by
-  constructor
-  · intro hp x hx
-    by_contra h
-    apply hp h
-    ext y
-    change ψ (x*y) = 1
-    rw [mul_comm,← ZMod.natCast_zmod_val y,← nsmul_eq_mul,ψ.map_nsmul_eq_pow,hx,one_pow]
-  · intro h a ha he
-    apply ha
-    apply h
-    have hu := DFunLike.congr_fun he 1
-    simpa only [AddChar.mulShift_apply,mul_one,one_apply] using hu
 
 -- Section: ModularMoment
 
@@ -178,11 +152,11 @@ private theorem norm_fourth (ψ : AddChar K ℂ) (r t : K) :
   rw [show (4:ℕ) = 2*2 by rfl,pow_mul,← norm_pow,Complex.ofReal_pow,← Complex.mul_conj',
     kloosterman_sq,map_sum,sum_mul_sum]
   refine sum_congr rfl fun x _ => sum_congr rfl fun y _ => ?_
-  rw [char_conj,AddChar.inv_apply,← ψ.map_add_eq_mul]
+  rw [← AddChar.map_neg_eq_conj,← ψ.map_add_eq_mul]
   congr 1
   ring
 
-theorem fourth_moment (ψ : AddChar K ℂ) (hp : FullChar ψ) :
+theorem fourth_moment (ψ : AddChar K ℂ) (hp : AddChar.IsPrimitive ψ) :
     (∑ r : K, ∑ t : K, ‖kloosterman ψ r t‖^4) =
       (Fintype.card K:ℝ)^2 * (∑ x : Kˣ × Kˣ, ((repeats x).card:ℝ)) := by
   apply Complex.ofReal_injective
@@ -198,7 +172,7 @@ theorem fourth_moment (ψ : AddChar K ℂ) (hp : FullChar ψ) :
     rw [sum_comm]
   rw [sum_comm,repeats,← sum_boole,mul_sum]
   refine sum_congr rfl fun y _ => ?_
-  simp only [ψ.map_add_eq_mul,← mul_sum,sum_shift _ hp,← sum_mul,
+  simp only [ψ.map_add_eq_mul,← mul_sum,AddChar.sum_mulShift _ hp,← sum_mul,
     sub_eq_zero]
   by_cases h : sumCoords x = sumCoords y <;>
     by_cases h' : invCoords x = invCoords y <;> simp [h,h',sq]
@@ -220,7 +194,7 @@ theorem frequency_injective (r t : K) (h : r ≠ 0 ∨ t ≠ 0) :
   · apply inv_injective
     exact Units.ext (mul_left_cancel₀ ht (congrArg Prod.snd he))
 
-theorem kloosterman_four_le (ψ : AddChar K ℂ) (hp : FullChar ψ)
+theorem kloosterman_four_le (ψ : AddChar K ℂ) (hp : AddChar.IsPrimitive ψ)
     (r t : K) (h : r ≠ 0 ∨ t ≠ 0) :
     ‖kloosterman ψ r t‖^4 ≤ 3 * (Fintype.card K:ℝ)^2 * Fintype.card Kˣ := by
   let f : Kˣ → K × K := fun a => (r*(a:K),t*((a⁻¹:Kˣ):K))
@@ -246,9 +220,9 @@ theorem modular_symm (q : ℕ) [NeZero q] (ψ : AddChar (ZMod q) ℂ) (r t : ℕ
   simp only [Equiv.inv_apply,inv_inv,add_comm]
 
 theorem modular_product (a b : ℕ) [NeZero a] [NeZero b] (hc : a.Coprime b)
-    (ψ : AddChar (ZMod (a*b)) ℂ) (hp : FullChar ψ) :
+    (ψ : AddChar (ZMod (a*b)) ℂ) (hp : AddChar.IsPrimitive ψ) :
     ∃ (φ : AddChar (ZMod a) ℂ) (χ : AddChar (ZMod b) ℂ),
-      FullChar φ ∧ FullChar χ ∧
+      AddChar.IsPrimitive φ ∧ AddChar.IsPrimitive χ ∧
       ∀ r t, modularSum (a*b) ψ r t = modularSum a φ r t * modularSum b χ r t := by
   let E := ZMod.chineseRemainder hc
   let φ : AddChar (ZMod a) ℂ := {
@@ -266,10 +240,10 @@ theorem modular_product (a b : ℕ) [NeZero a] [NeZero b] (hc : a.Coprime b)
   have hz (v : ZMod a × ZMod b) (h : ψ (E.symm v) = 1) : v = 0 := by
     apply E.symm.injective
     rw [map_zero]
-    exact full_iff.mp hp _ h
-  refine ⟨φ,χ,full_iff.mpr
+    exact (hp.zmod_char_eq_one_iff (a*b) _).mp h
+  refine ⟨φ,χ,AddChar.zmod_char_primitive_of_eq_one_only_at_zero a φ
     (fun x h => congrArg Prod.fst (hz (x,0) h)),
-    full_iff.mpr
+    AddChar.zmod_char_primitive_of_eq_one_only_at_zero b χ
     (fun y h => congrArg Prod.snd (hz (0,y) h)),?_⟩
   have hsplit (x : ZMod (a*b)) : ψ x = φ (E x).1 * χ (E x).2 := by
     change ψ x = ψ (E.symm ((E x).1,0))*ψ (E.symm (0,(E x).2))
@@ -284,7 +258,7 @@ theorem modular_product (a b : ℕ) [NeZero a] [NeZero b] (hc : a.Coprime b)
   rfl
 
 theorem modular_prime (p : ℕ) [NeZero p] (hp : Nat.Prime p)
-    (ψ : AddChar (ZMod p) ℂ) (hψ : FullChar ψ) (r t : ℕ) :
+    (ψ : AddChar (ZMod p) ℂ) (hψ : AddChar.IsPrimitive ψ) (r t : ℕ) :
     ‖modularSum p ψ r t‖^4 ≤ 3 * (p:ℝ)^3 * Nat.gcd p r := by
   let _ : Fact p.Prime := ⟨hp⟩
   by_cases h : p ∣ r
@@ -292,7 +266,7 @@ theorem modular_prime (p : ℕ) [NeZero p] (hp : Nat.Prime p)
       refine (norm_sum_le ..).trans ?_
 
       have hn (x : ZMod p) : ‖ψ x‖ = 1 :=
-        character_unit ψ x
+        AddChar.norm_apply ψ x
       simp only [hn,sum_const,card_univ,nsmul_eq_mul,mul_one]
       exact Nat.cast_le.mpr ((Fintype.card_le_of_injective Units.val Units.val_injective).trans_eq (ZMod.card p))
     rw [Nat.gcd_eq_left h]
@@ -310,7 +284,7 @@ theorem modular_prime (p : ℕ) [NeZero p] (hp : Nat.Prime p)
   exact le_mul_of_one_le_right (by positivity) (by exact_mod_cast hpos)
 
 theorem squarefree_modular (r t : ℕ) (q : ℕ) : ∀ [NeZero q], Squarefree q →
-    ∀ ψ : AddChar (ZMod q) ℂ, FullChar ψ →
+    ∀ ψ : AddChar (ZMod q) ℂ, AddChar.IsPrimitive ψ →
     ‖modularSum q ψ r t‖^4 ≤
       3^q.primeFactors.card * (q:ℝ)^3 * Nat.gcd q r := by
   induction q using Nat.strong_induction_on with
@@ -348,7 +322,7 @@ theorem squarefree_modular (r t : ℕ) (q : ℕ) : ∀ [NeZero q], Squarefree q 
     have : NeZero p := ⟨hp.ne_zero⟩
     have : NeZero b := ⟨hb.ne'⟩
     revert ψ
-    suffices hu : ∀ [NeZero (p*b)], ∀ ψ : AddChar (ZMod (p*b)) ℂ, FullChar ψ →
+    suffices hu : ∀ [NeZero (p*b)], ∀ ψ : AddChar (ZMod (p*b)) ℂ, AddChar.IsPrimitive ψ →
         ‖modularSum (p*b) ψ r t‖^4 ≤
           3^(p*b).primeFactors.card * ((p*b:ℕ):ℝ)^3 * Nat.gcd (p*b) r by
       rw [hpb] at hu
@@ -373,11 +347,11 @@ theorem prefix_cat (ψ : AddChar (ZMod q) ℂ) (m n : ℕ) (r : ZMod q) :
     prefixWave ψ (m+n) r = prefixWave ψ m r + ψ (r*m) * prefixWave ψ n r := by
   simp only [prefixWave,sum_range_add,Nat.cast_add,mul_add,ψ.map_add_eq_mul,mul_sum]
 
-theorem prefix_reduce (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem prefix_reduce (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m : ℕ) (r : ZMod q) (hr : r ≠ 0) : prefixWave ψ m r = prefixWave ψ (m % q) r := by
   have hne : ψ (r*↑(1:ℕ)) ≠ 1 := by
     rw [Nat.cast_one,mul_one]
-    exact mt (full_iff.mp hp r) hr
+    exact mt (hp.zmod_char_eq_one_iff q r).mp hr
   have hper : ((m % q:ℕ):ZMod q) = m := by
     simpa only [ZMod.val_natCast] using ZMod.natCast_zmod_val (m:ZMod q)
   have hsub (k : ℕ) : (ψ (r*↑(1:ℕ))-1) * prefixWave ψ k r = ψ (r*k) - 1 := by
@@ -392,18 +366,18 @@ theorem prefix_reduce (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
   apply mul_left_cancel₀ (sub_ne_zero.mpr hne)
   rw [hsub,hsub,hper]
 
-theorem prefix_parseval (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem prefix_parseval (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m : ℕ) (hm : m ≤ q) :
     (∑ r : ZMod q, ‖prefixWave ψ m r‖^2) = (m:ℝ)*q := by
   apply Complex.ofReal_injective
   simp only [Complex.ofReal_sum,Complex.ofReal_mul,Complex.ofReal_natCast,Complex.ofReal_pow,
-    ← Complex.mul_conj',prefixWave,map_sum,sum_mul_sum,char_conj,AddChar.inv_apply,
+    ← Complex.mul_conj',prefixWave,map_sum,sum_mul_sum,← AddChar.map_neg_eq_conj,
     ← ψ.map_add_eq_mul,← sub_eq_add_neg,← mul_sub]
   rw [sum_comm]
   refine Eq.trans (b:=∑ _x ∈ range m,(q:ℂ)) ?_ (by simp)
   refine sum_congr rfl fun i hi => ?_
   rw [sum_comm]
-  simp_rw [sum_shift _ hp,ZMod.card,sub_eq_zero]
+  simp_rw [AddChar.sum_mulShift _ hp,ZMod.card,sub_eq_zero]
   rw [sum_eq_single_of_mem i hi,ite_eq_left rfl]
   intro j hj hne
   have hh : (i:ZMod q) ≠ j := by
@@ -432,7 +406,7 @@ theorem prefix_step (ψ : AddChar (ZMod q) ℂ) (m b : ℕ) (r : ZMod q) :
       _ = _ := by rw [h,sub_self,zero_mul,add_zero]
   have h2 : ‖1-a‖ ≤ 2 := by
     refine (norm_sub_le ..).trans ?_
-    rw [norm_one,show ‖a‖ = 1 from character_unit ..]
+    rw [norm_one,show ‖a‖ = 1 from AddChar.norm_apply ..]
     norm_num
   have h3 := (congrArg norm ht).le.trans (norm_add_le ..)
   simp only [norm_mul,norm_pow,Complex.norm_ofNat] at h3
@@ -442,14 +416,14 @@ theorem prefix_step (ψ : AddChar (ZMod q) ℂ) (m b : ℕ) (r : ZMod q) :
 noncomputable def mixedNorm (ψ : AddChar (ZMod q) ℂ) (m b : ℕ) :=
   ∑ r : ZMod q, ‖prefixWave ψ m r‖ * ‖prefixWave ψ b r‖
 
-theorem prefix_double (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem prefix_double (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m b : ℕ) (hb : b ≤ q) :
     2*mixedNorm ψ m b ≤ mixedNorm ψ m (b+b) + 2*((b:ℝ)*q) := by
   unfold mixedNorm
   rw [← prefix_parseval ψ hp b hb,mul_sum,mul_sum,← sum_add_distrib]
   exact sum_le_sum fun r _ => prefix_step ψ m b r
 
-theorem prefix_iteration (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem prefix_iteration (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m j : ℕ) (hj : 2^j ≤ q) :
     (2:ℝ)^j * (∑ r : ZMod q, ‖prefixWave ψ m r‖) ≤
       mixedNorm ψ m (2^j) + (j:ℝ)*q*2^j := by
@@ -462,7 +436,7 @@ theorem prefix_iteration (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
     rw [pow_succ (2:ℕ),mul_two,Nat.cast_add,Nat.cast_one,pow_succ (2:ℝ)]
     linarith only [hd,ih hle]
 
-theorem prefix_l1 (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem prefix_l1 (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m : ℕ) (hm : m ≤ q) :
     (∑ r : ZMod q, ‖prefixWave ψ m r‖) ≤ ((Nat.log 2 q:ℝ)+2)*q := by
   let j := Nat.log 2 q
@@ -485,7 +459,7 @@ theorem prefix_l1 (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
 
 noncomputable def modes (q : ℕ) [NeZero q] := (univ : Finset (ZMod q)).erase 0
 
-theorem prefix_nonzero (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ) (m : ℕ) :
+theorem prefix_nonzero (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ) (m : ℕ) :
     (∑ r ∈ modes q, ‖prefixWave ψ m r‖) ≤ ((Nat.log 2 q:ℝ)+2)*q := by
   refine le_trans ?_ (prefix_l1 ψ hp (m % q) (Nat.mod_lt m (NeZero.pos q)).le)
   refine le_trans ?_ (sum_le_sum_of_subset_of_nonneg (s:=modes q) (subset_univ _)
@@ -497,9 +471,9 @@ theorem prefix_nonzero (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ) (m : ℕ) 
 
 variable {q : ℕ} [NeZero q]
 
-theorem lower_character (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem lower_character (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (d k : ℕ) [NeZero k] (h : d*k=q) :
-    ∃ χ : AddChar (ZMod k) ℂ, FullChar χ ∧ ∀ n : ℕ, χ n = ψ (d*(n:ZMod q)) := by
+    ∃ χ : AddChar (ZMod k) ℂ, AddChar.IsPrimitive χ ∧ ∀ n : ℕ, χ n = ψ (d*(n:ZMod q)) := by
   have hmod (n : ℕ) : (d:ZMod q) * (n % k:ℕ) = d * (n:ZMod q) := by
     have hh := congrArg (fun a : ℕ => (d:ZMod q)*(a:ZMod q)) (Nat.mod_add_div n k)
     simp only [Nat.cast_add,Nat.cast_mul,mul_add,← mul_assoc,← Nat.cast_mul d k,h,ZMod.natCast_self,
@@ -517,16 +491,16 @@ theorem lower_character (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
   have hχ (n : ℕ) : χ n = ψ (d*(n:ZMod q)) := by
     change ψ (d*(((n:ZMod k).val):ZMod q)) = _
     rw [ZMod.val_natCast,hmod]
-  refine ⟨χ,full_iff.mpr ?_,hχ⟩
+  refine ⟨χ,AddChar.zmod_char_primitive_of_eq_one_only_at_zero k χ ?_,hχ⟩
   intro x hx
   obtain ⟨n,rfl⟩ := ZMod.natCast_zmod_surjective x
   rw [hχ] at hx
-  have hz := full_iff.mp hp _ hx
+  have hz := (hp.zmod_char_eq_one_iff q _).mp hx
   rw [← Nat.cast_mul,ZMod.natCast_eq_zero_iff,← h] at hz
   rw [ZMod.natCast_eq_zero_iff]
   exact Nat.dvd_of_mul_dvd_mul_left (Nat.pos_of_mul_pos_right (h.symm ▸ NeZero.pos q : 0<d*k)) hz
 
-theorem divisor_modes (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem divisor_modes (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (m d k : ℕ) [NeZero k] (h : d*k=q) :
     (∑ r ∈ modes q with d ∣ r.val, ‖prefixWave ψ m r‖) ≤ ((Nat.log 2 q:ℝ)+2)*k := by
   obtain ⟨χ,hχ,hval⟩ := lower_character ψ hp d k h
@@ -562,7 +536,7 @@ theorem divisor_modes (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
 
 noncomputable def modeWeight (q : ℕ) := (q.divisors.card:ℝ)*((Nat.log 2 q:ℝ)+2)
 
-theorem weighted_modes (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ) (m : ℕ) :
+theorem weighted_modes (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ) (m : ℕ) :
     (∑ r ∈ modes q, (Nat.gcd q r.val:ℝ) * ‖prefixWave ψ m r‖) ≤ modeWeight q * q := by
   let C := (Nat.log 2 q:ℝ)+2
   let F (d : ℕ) (r : ZMod q) := if d ∣ r.val then (d:ℝ) * ‖prefixWave ψ m r‖ else 0
@@ -618,17 +592,17 @@ theorem hyper_eq (ψ : AddChar (ZMod q) ℂ) (h : (ZMod q)ˣ) (r t : ZMod q) :
 
 theorem norm_coeff (ψ : AddChar (ZMod q) ℂ) (a m : ℕ) (r : ZMod q) :
     ‖coeff ψ a m r‖ = ‖prefixWave ψ m r‖ := by
-  rw [coeff,RCLike.norm_conj,norm_mul,character_unit,one_mul]
+  rw [coeff,RCLike.norm_conj,norm_mul,AddChar.norm_apply,one_mul]
 
-theorem invert_visits (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem invert_visits (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (a m : ℕ) (x : ZMod q) :
     (q:ℂ) * visits a m x = ∑ r : ZMod q, coeff ψ a m r * ψ (r*x) := by
   simp only [visits,coeff,prefixWave,mul_sum,map_sum,sum_mul,
-    char_conj,AddChar.inv_apply,← ψ.map_add_eq_mul]
+    ← AddChar.map_neg_eq_conj,← ψ.map_add_eq_mul]
   rw [sum_comm (s:=univ)]
   refine sum_congr rfl fun j _ => ?_
   have h (r : ZMod q) : -(r*a+r*j)+r*x = r*(x-(a+j)) := by ring
-  simp only [h,sum_shift _ hp,ZMod.card,sub_eq_zero,Nat.cast_add]
+  simp only [h,AddChar.sum_mulShift _ hp,ZMod.card,sub_eq_zero,Nat.cast_add]
   split <;> simp
 
 theorem unit_match (h : (ZMod q)ˣ) (x y : ZMod q) :
@@ -671,7 +645,7 @@ noncomputable def rectTerm (ψ : AddChar (ZMod q) ℂ) (h : (ZMod q)ˣ)
     (a b m n : ℕ) (r t : ZMod q) :=
   coeff ψ a m r * coeff ψ b n t * hyperSum ψ h r t
 
-theorem rect_fourier (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem rect_fourier (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (h : (ZMod q)ˣ) (a b m n : ℕ) :
     (q:ℂ)^2 * rectCount h a b m n =
       ∑ r : ZMod q, ∑ t : ZMod q, rectTerm ψ h a b m n r t := by
@@ -698,7 +672,7 @@ variable {q : ℕ} [NeZero q]
 noncomputable def hyperFactor (q : ℕ) :=
   Real.sqrt (Real.sqrt (3^q.primeFactors.card * (q:ℝ)^3))
 
-theorem hyper_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem hyper_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (h : (ZMod q)ˣ) (r t : ZMod q) :
     ‖hyperSum ψ h r t‖ ≤ hyperFactor q * Nat.gcd q r.val := by
   let B := 3^q.primeFactors.card * (q:ℝ)^3
@@ -719,14 +693,14 @@ theorem mode_decomp (f : ZMod q → ℂ) :
     ∑ r, f r = (∑ r ∈ modes q, f r) + f 0 :=
   (sum_erase_add _ _ (mem_univ _)).symm
 
-theorem mode_total (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ) (n : ℕ) :
+theorem mode_total (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ) (n : ℕ) :
     (∑ t, ‖prefixWave ψ n t‖) ≤ ((Nat.log 2 q:ℝ)+2)*q+n := by
   rw [← sum_erase_add _ _ (mem_univ (0:ZMod q))]
   have he : ‖prefixWave ψ n 0‖ = n := by simp [prefixWave]
   rw [he]
   exact add_le_add (prefix_nonzero ψ hp n) le_rfl
 
-theorem rect_side_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem rect_side_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (h : (ZMod q)ˣ) (a b m n : ℕ) :
     ‖∑ r ∈ modes q, ∑ t, rectTerm ψ h a b m n r t‖ ≤
       hyperFactor q * (modeWeight q * q) * (((Nat.log 2 q:ℝ)+2)*q+n) := by
@@ -746,7 +720,7 @@ theorem rect_side_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : Fu
     (mode_total ψ hp n) (sum_nonneg fun t _ => norm_nonneg _)
     (by unfold modeWeight;positivity)
 
-theorem rect_axis_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem rect_axis_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (h : (ZMod q)ˣ) (a b m n : ℕ) :
     ‖∑ t ∈ modes q, rectTerm ψ h a b m n 0 t‖ ≤
       (m:ℝ) * hyperFactor q * (modeWeight q * q) := by
@@ -759,7 +733,7 @@ theorem rect_axis_bound (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : Fu
     show ‖prefixWave ψ m 0‖ = m by simp [prefixWave]]
   exact (mul_le_mul_of_nonneg_left (hyper_bound hq ψ hp h t 0) (by positivity)).trans_eq (by ring)
 
-theorem modular_rectangle (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : FullChar ψ)
+theorem modular_rectangle (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : AddChar.IsPrimitive ψ)
     (h : (ZMod q)ˣ) (a b m n : ℕ) :
     |(rectCount h a b m n:ℝ) - (m:ℝ)*n*q.totient/(q:ℝ)^2| ≤
       hyperFactor q * modeWeight q * ((Nat.log 2 q:ℝ)+2 + ((m:ℝ)+n)/q) := by
@@ -781,46 +755,11 @@ theorem modular_rectangle (hq : Squarefree q) (ψ : AddChar (ZMod q) ℂ) (hp : 
   field_simp
   ring
 
-theorem exists_full (q : ℕ) [NeZero q] : ∃ ψ : AddChar (ZMod q) ℂ, FullChar ψ := by
-  let T := 2 * (Real.pi:ℂ) * Complex.I
-  have ht : T ≠ 0 := mul_ne_zero (mul_ne_zero (by norm_num)
-    (Complex.ofReal_ne_zero.mpr Real.pi_ne_zero)) Complex.I_ne_zero
-  have hq : (q:ℂ) ≠ 0 := Nat.cast_ne_zero.mpr (NeZero.ne _)
-  let f (x : ZMod q) := Complex.exp (x.val / (q:ℂ) * T)
-  have hcast (n : ℕ) : f n = Complex.exp ((n:ℂ)/q*T) := by
-    have he : (n:ℂ) = (n % q:ℕ) + (q:ℂ)*(n/q:ℕ) := by
-      exact_mod_cast (Nat.mod_add_div n q).symm
-    have hu : (n:ℂ)/q*T = (n % q:ℕ)/(q:ℂ)*T + (n/q:ℕ)*T := by
-      conv_lhs => rw [he]
-      field_simp
-    unfold f
-    rw [ZMod.val_natCast,hu,Complex.exp_add,show Complex.exp ((n/q:ℕ)*T) = 1 from
-      Complex.exp_nat_mul_two_pi_mul_I _,mul_one]
-  let ψ : AddChar (ZMod q) ℂ := {
-    toFun := f
-    map_zero_eq_one' := by simp [f]
-    map_add_eq_mul' := by
-      intro x y
-      obtain ⟨i,rfl⟩ := ZMod.natCast_zmod_surjective x
-      obtain ⟨j,rfl⟩ := ZMod.natCast_zmod_surjective y
-      rw [← Nat.cast_add,hcast,hcast,hcast,Nat.cast_add,add_div,add_mul,Complex.exp_add] }
-  refine ⟨ψ,full_iff.mpr ?_⟩
-  intro x hx
-  obtain ⟨n,rfl⟩ := ZMod.natCast_zmod_surjective x
-  change f n = 1 at hx
-  rw [hcast,Complex.exp_eq_one_iff] at hx
-  obtain ⟨j,hj⟩ := hx
-  have hmul : (n:ℂ) = (j:ℂ)*q := (div_eq_iff hq).mp (mul_right_cancel₀ ht hj)
-  have hi : (n:ℤ) = j*q := by exact_mod_cast hmul
-  have hh := congrArg (fun i : ℤ => (i:ZMod q)) hi
-  simpa using hh
-
 theorem rectangle_count (hq : Squarefree q)
     (h : (ZMod q)ˣ) (a b m n : ℕ) :
     |(rectCount h a b m n:ℝ) - (m:ℝ)*n*q.totient/(q:ℝ)^2| ≤
-      hyperFactor q * modeWeight q * ((Nat.log 2 q:ℝ)+2 + ((m:ℝ)+n)/q) := by
-  obtain ⟨ψ,hp⟩ := exists_full q
-  exact modular_rectangle hq ψ hp h a b m n
+      hyperFactor q * modeWeight q * ((Nat.log 2 q:ℝ)+2 + ((m:ℝ)+n)/q) :=
+  modular_rectangle hq ZMod.stdAddChar (ZMod.isPrimitive_stdAddChar q) h a b m n
 
 -- Section: ScaledBox
 
